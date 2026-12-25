@@ -1,0 +1,27 @@
+# Moedas do servidor.
+#
+# O nome da chave (coins, cash, tokens) é o ID da moeda: é o que se digita nos
+# comandos e nos placeholders. Use só letras minúsculas e números.
+# A PRIMEIRA moeda da lista é a principal (usada no /moneytop sem argumento).
+#
+#   name:          nome que aparece para os jogadores
+#   color:         código de cor com & (&a = verde, &6 = dourado, &d = rosa...)
+#   transferable:  true = os jogadores podem enviar entre si com /saldo enviar
+#   icon:          item do Minecraft que representa a moeda no menu /tops
+
+currencies:
+  coins:
+    name: "Coins"
+    color: "&a"
+    transferable: true
+    icon: "GOLD_INGOT"
+  cash:
+    name: "Cash"
+    color: "&6"
+    transferable: true
+    icon: "EMERALD"
+  tokens:
+    name: "Tokens"
+    color: "&d"
+    transferable: true
+    icon: "AMETHYST_SHARD"

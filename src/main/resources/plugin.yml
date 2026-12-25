@@ -1,0 +1,27 @@
+name: aEconomy
+version: 1.0.0
+main: io.github.airtonweb.aeconomy.aEconomy
+api-version: '1.21'
+author: airton-web
+softdepend: [PlaceholderAPI]
+description: Plugin de Multi Economias.
+commands:
+  saldo:
+    description: Show your balances, send money or manage balances (admin).
+    aliases: [balance, bal]
+    usage: "/saldo [moeda | enviar|dar|remover|setar <jogador> <moeda> <valor>]"
+  moneytop:
+    description: Show the richest players.
+    aliases: [baltop, mt]
+    usage: /moneytop [moeda]
+  tops:
+    description: Open the menu with the top players of every currency.
+    usage: /tops
+
+permissions:
+  aeconomy.admin:
+    description: Allows managing player balances
+    default: op
+  aeconomy.enviar:
+    description: Allows sending money to other players
+    default: true
