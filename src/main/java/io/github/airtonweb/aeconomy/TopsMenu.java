@@ -1,11 +1,11 @@
 package io.github.airtonweb.aeconomy;
 
+import io.github.airtonweb.aeconomy.api.Economy;
 import io.github.airtonweb.aeconomy.api.MoneyFormat;
 import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.format.TextDecoration;
-import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
+import org.bukkit.Sound;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
@@ -13,6 +13,7 @@ import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
+import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.inventory.meta.SkullMeta;
@@ -24,41 +25,29 @@ import java.util.Map;
 
 public class TopsMenu implements Listener {
 
-    // Converte textos com códigos § (cores antigas) para o formato novo do Paper
-    private static final LegacyComponentSerializer LEGACY = LegacyComponentSerializer.legacySection();
-
-    // Menu principal: 3 linhas (3 x 9 slots)
     private static final int MAIN_SIZE = 27;
-
-    // Tela de uma moeda: 4 linhas (4 x 9 slots)
-    private static final int DETAIL_SIZE = 36;
-
-    // Em qual slot fica cada posição do ranking (1º, 2º, ... 10º)
+    private static final int DETAIL_SIZE = 45;
     private static final int[] POSITION_SLOTS = {11, 12, 13, 14, 15, 20, 21, 22, 23, 24};
-
-    // Onde fica o botão "Voltar"
-    private static final int BACK_SLOT = 31;
-
-    // Quantos jogadores aparecem na descrição de cada moeda no menu principal
+    private static final int REFRESH_SLOT = 36;
+    private static final int SELF_SLOT = 40;
+    private static final int BACK_SLOT = 44;
     private static final int PREVIEW_SIZE = 3;
 
+    private final Economy economy;
     private final TopRanking ranking;
     private final CurrencyRegistry registry;
+    private final Messages messages;
 
-    public TopsMenu(TopRanking ranking, CurrencyRegistry registry) {
+    public TopsMenu(Economy economy, TopRanking ranking, CurrencyRegistry registry, Messages messages) {
+        this.economy = economy;
         this.ranking = ranking;
         this.registry = registry;
+        this.messages = messages;
     }
 
-    // "Dono" do inventário: é assim que reconhecemos os NOSSOS menus.
     private static class MenuHolder implements InventoryHolder {
-
-        // null = menu principal; senão, o ID da moeda que está sendo mostrada
         private final String currencyId;
-
-        // Só no menu principal: slot -> ID da moeda que está ali
         private final Map<Integer, String> currencySlots = new HashMap<>();
-
         private Inventory inventory;
 
         private MenuHolder(String currencyId) {
@@ -71,107 +60,100 @@ public class TopsMenu implements Listener {
         }
     }
 
-    // ---------------------------------------------------------------
-    // Abrir os menus
-    // ---------------------------------------------------------------
-
-    // Menu principal: um item por moeda
     public void openMain(Player player) {
         MenuHolder holder = new MenuHolder(null);
-        Inventory inventory = Bukkit.createInventory(holder, MAIN_SIZE, LEGACY.deserialize("§6§lTOPS"));
+        Inventory inventory = Bukkit.createInventory(holder, MAIN_SIZE, messages.get("menu.main-title"));
         holder.inventory = inventory;
 
         fill(inventory);
 
         List<CurrencyInfo> currencies = new ArrayList<>(registry.all());
-
-        // Cabem 9 moedas na linha do meio. Centraliza as que houver.
         int count = Math.min(currencies.size(), 9);
         int start = 9 + (9 - count) / 2;
 
         for (int i = 0; i < count; i++) {
             CurrencyInfo currency = currencies.get(i);
             int slot = start + i;
-
-            inventory.setItem(slot, currencyItem(currency));
+            inventory.setItem(slot, currencyItem(player, currency));
             holder.currencySlots.put(slot, currency.id());
         }
 
         player.openInventory(inventory);
     }
 
-    // Tela de uma moeda: o top 10 em cabeças
     public void openCurrency(Player player, CurrencyInfo currency) {
         MenuHolder holder = new MenuHolder(currency.id());
-        Inventory inventory = Bukkit.createInventory(holder, DETAIL_SIZE,
-                LEGACY.deserialize("§6§lTOP " + TopRanking.SIZE + " §8» " + currency.display()));
+        Inventory inventory = Bukkit.createInventory(
+                holder,
+                DETAIL_SIZE,
+                messages.get("menu.currency-title", "size", String.valueOf(TopRanking.SIZE), "currency", currency.display())
+        );
         holder.inventory = inventory;
 
         fill(inventory);
 
         List<TopRanking.Entry> top = ranking.getTop(currency.id());
+        double topSum = 0;
+        for (TopRanking.Entry e : top) topSum += e.amount();
 
         for (int i = 0; i < POSITION_SLOTS.length; i++) {
             if (i < top.size()) {
-                inventory.setItem(POSITION_SLOTS[i], head(top.get(i), i + 1, currency));
+                inventory.setItem(POSITION_SLOTS[i], head(top.get(i), i + 1, currency, topSum));
             } else {
-                // Posição sem ninguém
-                inventory.setItem(POSITION_SLOTS[i],
-                        item(Material.LIGHT_GRAY_STAINED_GLASS_PANE, "§7" + (i + 1) + "º §8- vago", List.of()));
+                inventory.setItem(POSITION_SLOTS[i], item(
+                        Material.LIGHT_GRAY_STAINED_GLASS_PANE,
+                        messages.get("menu.empty-slot", "pos", String.valueOf(i + 1)),
+                        List.of()
+                ));
             }
         }
 
-        inventory.setItem(BACK_SLOT,
-                item(Material.ARROW, "§cVoltar", List.of("§7Voltar para a lista de moedas")));
+        inventory.setItem(REFRESH_SLOT, item(
+                Material.SUNFLOWER,
+                messages.get("menu.refresh-name"),
+                List.of(messages.get("menu.refresh-lore"))
+        ));
+        inventory.setItem(SELF_SLOT, selfHead(player, currency));
+        inventory.setItem(BACK_SLOT, item(
+                Material.ARROW,
+                messages.get("menu.back-name"),
+                List.of(messages.get("menu.back-lore"))
+        ));
 
         player.openInventory(inventory);
     }
 
-    // ---------------------------------------------------------------
-    // Eventos: o que fazer quando o jogador clica
-    // ---------------------------------------------------------------
-
     @EventHandler
     public void onClick(InventoryClickEvent event) {
-        // Só nos interessa se o inventário aberto for um dos nossos menus.
-        // (Se for, "holder" já fica pronto para usar logo abaixo.)
-        if (!(event.getInventory().getHolder() instanceof MenuHolder holder)) {
-            return;
-        }
-
-        // Ninguém pode pegar, mover ou colocar itens nos menus
+        if (!(event.getInventory().getHolder() instanceof MenuHolder holder)) return;
         event.setCancelled(true);
 
-        if (!(event.getWhoClicked() instanceof Player player)) {
-            return;
-        }
-
-        // Só vale o clique dentro do menu (não no inventário do jogador, embaixo)
-        if (event.getClickedInventory() != event.getInventory()) {
-            return;
-        }
+        if (!(event.getWhoClicked() instanceof Player player)) return;
+        if (event.getClickedInventory() != event.getInventory()) return;
 
         int slot = event.getSlot();
 
         if (holder.currencyId == null) {
-            // Menu principal: clicou em uma moeda?
             String id = holder.currencySlots.get(slot);
-            if (id == null) {
-                return;   // clicou no vidro
-            }
-
+            if (id == null) return;
             CurrencyInfo currency = registry.get(id);
             if (currency != null) {
+                player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.1f);
                 openCurrency(player, currency);
             }
-
         } else if (slot == BACK_SLOT) {
-            // Tela de uma moeda: clicou em "Voltar"
+            player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 0.9f);
             openMain(player);
+        } else if (slot == REFRESH_SLOT) {
+            CurrencyInfo currency = registry.get(holder.currencyId);
+            if (currency != null) {
+                ranking.refresh();
+                player.playSound(player.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.6f, 1.3f);
+                openCurrency(player, currency);
+            }
         }
     }
 
-    // Arrastar itens também é uma forma de mexer no menu: bloqueia
     @EventHandler
     public void onDrag(InventoryDragEvent event) {
         if (event.getInventory().getHolder() instanceof MenuHolder) {
@@ -179,94 +161,104 @@ public class TopsMenu implements Listener {
         }
     }
 
-    // ---------------------------------------------------------------
-    // Montar os itens
-    // ---------------------------------------------------------------
-
-    // O item de uma moeda no menu principal
-    private ItemStack currencyItem(CurrencyInfo currency) {
-        List<String> lore = new ArrayList<>();
-        lore.add("");
+    private ItemStack currencyItem(Player player, CurrencyInfo currency) {
+        List<Component> lore = new ArrayList<>();
+        lore.add(Component.empty());
 
         List<TopRanking.Entry> top = ranking.getTop(currency.id());
         if (top.isEmpty()) {
-            lore.add("§7Ninguém no ranking ainda.");
+            lore.add(messages.get("menu.empty-ranking"));
         } else {
             int shown = Math.min(PREVIEW_SIZE, top.size());
             for (int i = 0; i < shown; i++) {
                 TopRanking.Entry entry = top.get(i);
-                lore.add("§e" + (i + 1) + "º §f" + entry.name()
-                        + " §7- §a" + MoneyFormat.format(entry.amount()));
+                lore.add(messages.get("menu.preview-entry",
+                        "pos_tag", positionTag(i + 1),
+                        "player", entry.name(),
+                        "amount", MoneyFormat.format(entry.amount())));
             }
         }
 
-        lore.add("");
-        lore.add("§eClique para ver o top " + TopRanking.SIZE);
+        double myBalance = economy.getBalance(player.getUniqueId(), currency.id());
+        int myRank = ranking.getRankOf(currency.id(), player.getUniqueId());
+        lore.add(Component.empty());
+        lore.add(messages.get("menu.your-balance", "amount", MoneyFormat.format(myBalance)));
+        lore.add(messages.get("menu.your-rank", "rank", myRank > 0 ? "#" + myRank : "-"));
+        lore.add(Component.empty());
+        lore.add(messages.get("menu.click-to-open", "size", String.valueOf(TopRanking.SIZE)));
 
-        return item(currency.icon(), currency.display(), lore);
+        return item(currency.icon(), messages.format(currency.display()), lore);
     }
 
-    // A cabeça de um jogador do ranking
-    private ItemStack head(TopRanking.Entry entry, int position, CurrencyInfo currency) {
+    private ItemStack head(TopRanking.Entry entry, int position, CurrencyInfo currency, double topSum) {
         ItemStack item = new ItemStack(Material.PLAYER_HEAD);
         SkullMeta meta = (SkullMeta) item.getItemMeta();
-
-        // Faz a cabeça mostrar a skin desse jogador
         meta.setOwningPlayer(Bukkit.getOfflinePlayer(entry.uuid()));
-
-        meta.displayName(noItalic(positionColor(position) + position + "º §f" + entry.name()));
+        meta.displayName(messages.get("menu.head-name",
+                "pos_tag", positionTag(position),
+                "player", entry.name()));
 
         List<Component> lore = new ArrayList<>();
-        lore.add(noItalic("§7Saldo: §a" + MoneyFormat.format(entry.amount()) + " " + currency.display()));
+        lore.add(Component.empty());
+        lore.add(messages.get("menu.head-balance",
+                "amount", MoneyFormat.format(entry.amount()),
+                "currency", currency.display()));
+        if (topSum > 0) {
+            int pct = (int) Math.round((entry.amount() / topSum) * 100.0);
+            lore.add(messages.get("menu.head-share",
+                    "size", String.valueOf(TopRanking.SIZE),
+                    "percent", String.valueOf(pct)));
+        }
         meta.lore(lore);
 
         item.setItemMeta(meta);
         return item;
     }
 
-    // Um item simples, com nome e descrição
-    private ItemStack item(Material material, String name, List<String> lore) {
-        ItemStack item = new ItemStack(material);
-        ItemMeta meta = item.getItemMeta();
+    private ItemStack selfHead(Player player, CurrencyInfo currency) {
+        ItemStack item = new ItemStack(Material.PLAYER_HEAD);
+        SkullMeta meta = (SkullMeta) item.getItemMeta();
+        meta.setOwningPlayer(player);
+        meta.displayName(messages.get("menu.self-title"));
 
-        meta.displayName(noItalic(name));
-
-        if (!lore.isEmpty()) {
-            List<Component> lines = new ArrayList<>();
-            for (String line : lore) {
-                lines.add(noItalic(line));
-            }
-            meta.lore(lines);
-        }
+        double balance = economy.getBalance(player.getUniqueId(), currency.id());
+        int rank = ranking.getRankOf(currency.id(), player.getUniqueId());
+        String rankText = rank > 0 ? "#" + rank : messages.raw("menu.no-rank");
+        meta.lore(List.of(
+                Component.empty(),
+                messages.get("menu.self-balance", "amount", MoneyFormat.format(balance), "currency", currency.display()),
+                messages.get("menu.self-rank", "rank", rankText)
+        ));
 
         item.setItemMeta(meta);
         return item;
     }
 
-    // Preenche o inventário todo com vidro cinza (os itens reais vêm por cima)
+    private ItemStack item(Material material, Component name, List<Component> lore) {
+        ItemStack item = new ItemStack(material);
+        ItemMeta meta = item.getItemMeta();
+        meta.displayName(name);
+        if (!lore.isEmpty()) {
+            meta.lore(lore);
+        }
+        meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES);
+        item.setItemMeta(meta);
+        return item;
+    }
+
     private void fill(Inventory inventory) {
-        ItemStack filler = item(Material.GRAY_STAINED_GLASS_PANE, " ", List.of());
+        ItemStack filler = item(Material.GRAY_STAINED_GLASS_PANE, Component.text(" "), List.of());
         for (int slot = 0; slot < inventory.getSize(); slot++) {
             inventory.setItem(slot, filler);
         }
     }
 
-    // Nomes de itens aparecem em itálico por padrão: isto tira o itálico
-    private Component noItalic(String legacyText) {
-        return LEGACY.deserialize(legacyText).decoration(TextDecoration.ITALIC, false);
-    }
-
-    // Cor do número da posição: ouro, prata, bronze e as demais
-    private String positionColor(int position) {
-        if (position == 1) {
-            return "§6§l";
-        }
-        if (position == 2) {
-            return "§7§l";
-        }
-        if (position == 3) {
-            return "§c§l";
-        }
-        return "§e";
+    private String positionTag(int position) {
+        return switch (position) {
+            case 1 -> "<gradient:#F7971E:#FFD200>#1</gradient>";
+            case 2 -> "<gradient:#D7D2CC:#304352>#2</gradient>";
+            case 3 -> "<gradient:#D1913C:#B06AB3>#3</gradient>";
+            default -> "&e#" + position;
+        };
     }
 }

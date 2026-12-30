@@ -86,6 +86,25 @@ public class TopRanking {
         return name;
     }
 
+    // Soma dos saldos dos 10 primeiros, calculada AGORA.
+    // (Não usa a "foto" do ranking, que pode ter até 5 minutos.)
+    public double topSum(String currency) {
+        List<Double> values = new ArrayList<>(economy.getAllBalances(currency).values());
+
+        // Do maior para o menor
+        values.sort(Collections.reverseOrder());
+
+        double sum = 0;
+        int count = Math.min(SIZE, values.size());
+        for (int i = 0; i < count; i++) {
+            if (values.get(i) <= 0) {
+                break;   // daqui para a frente só há saldos zerados
+            }
+            sum += values.get(i);
+        }
+        return sum;
+    }
+
     // Todo o top de uma moeda (lista vazia se não existir)
     public List<Entry> getTop(String currency) {
         return snapshot.getOrDefault(currency, List.of());
@@ -98,5 +117,20 @@ public class TopRanking {
             return null;
         }
         return top.get(position - 1);
+    }
+
+    // Posição real do jogador em uma moeda (0 se saldo <= 0)
+    public int getRankOf(String currency, UUID uuid) {
+        double target = economy.getBalance(uuid, currency);
+        if (target <= 0) {
+            return 0;
+        }
+        int rank = 1;
+        for (double value : economy.getAllBalances(currency).values()) {
+            if (value > target) {
+                rank++;
+            }
+        }
+        return rank;
     }
 }

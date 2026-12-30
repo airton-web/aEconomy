@@ -14,48 +14,45 @@ public class TopCommand implements CommandExecutor, TabCompleter {
 
     private final TopRanking ranking;
     private final CurrencyRegistry registry;
+    private final Messages messages;
 
-    public TopCommand(TopRanking ranking, CurrencyRegistry registry) {
+    public TopCommand(TopRanking ranking, CurrencyRegistry registry, Messages messages) {
         this.ranking = ranking;
         this.registry = registry;
+        this.messages = messages;
     }
 
-    // /moneytop [moeda]
     @Override
     public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
-        // Sem argumento: usa a moeda principal (a primeira do config.yml)
         String id = args.length > 0 ? args[0].toLowerCase() : registry.defaultCurrency();
 
         CurrencyInfo currency = registry.get(id);
         if (currency == null) {
-            sender.sendMessage("§cMoeda inválida. Disponíveis: §f" + String.join(", ", registry.ids()));
+            messages.send(sender, "saldo.unknown-currency", "currencies", String.join(", ", registry.ids()));
             return true;
         }
 
         List<TopRanking.Entry> top = ranking.getTop(currency.id());
-
-        sender.sendMessage("§6§lTOP " + TopRanking.SIZE + " §7- " + currency.display());
+        messages.send(sender, "top.header", "size", String.valueOf(TopRanking.SIZE), "currency", currency.display());
 
         if (top.isEmpty()) {
-            sender.sendMessage("§7Ninguém no ranking ainda.");
+            messages.send(sender, "top.empty");
             return true;
         }
 
         for (int i = 0; i < top.size(); i++) {
             TopRanking.Entry entry = top.get(i);
-            sender.sendMessage("§e" + (i + 1) + "º §f" + entry.name()
-                    + " §7- §a" + MoneyFormat.format(entry.amount()));
+            messages.send(sender, "top.entry",
+                    "pos", String.valueOf(i + 1),
+                    "player", entry.name(),
+                    "amount", MoneyFormat.format(entry.amount()));
         }
         return true;
     }
 
-    // Tab: sugere as moedas
     @Override
     public List<String> onTabComplete(CommandSender sender, Command cmd, String alias, String[] args) {
-        if (args.length != 1) {
-            return new ArrayList<>();
-        }
-
+        if (args.length != 1) return new ArrayList<>();
         List<String> completions = new ArrayList<>();
         StringUtil.copyPartialMatches(args[0], registry.ids(), completions);
         return completions;

@@ -14,6 +14,7 @@ A multi-currency economy plugin for Paper servers, with a public API for other p
 - Admin commands to give, remove and set balances
 - Top 10 ranking per currency, refreshed every 5 minutes
 - `/tops` opens an inventory menu: one item per currency, click to see the top 10 with player heads
+- Cheques: physical paper items worth a currency amount. Players create them from their own balance; admins can give free ones, including a percentage of the top 10 total
 - Short value format: `1.5K`, `2M`, `3B` ... up to `N` (10^30), for display and input
 - PlaceholderAPI support (works with TAB scoreboards)
 - A small API (`Economy`) that other plugins can use through Bukkit's `ServicesManager`
@@ -50,8 +51,20 @@ The first currency is the main one. To add a new currency, just add a new block 
 | `/saldo setar <player> <currency> <amount>` | Set a balance | `aeconomy.admin` |
 | `/moneytop [currency]` | Show the top 10 richest players in chat | - |
 | `/tops` | Open the tops menu | - |
+| `/cheque criar <currency> <amount>` | Create a cheque using your own balance | `aeconomy.cheque` |
+| `/cheque dar <player> <currency> <amount>` | Give a free cheque. The amount can be `1B`, `2.5M` or a percentage like `15%` (of the sum of the top 10) | `aeconomy.admin` |
 
 Amounts accept suffixes, like `1500`, `1.5k`, `2M` or `3B`.
+
+## Cheques
+
+A cheque is a paper item. Right-click it to redeem the money.
+
+- The item only stores a unique code. The currency and the amount live in the database,
+  so a forged or edited item is worthless.
+- A cheque can only be redeemed once, even if the item was duplicated.
+- Creating a cheque from your balance and redeeming it are single database transactions (all-or-nothing).
+- Currencies with `transferable: false` cannot be turned into cheques by players.
 
 ## Placeholders
 

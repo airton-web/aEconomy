@@ -45,8 +45,10 @@ public class EconomyManager implements Economy {
 
     @Override
     public void addBalance(UUID playerId, String currency, double amount) {
-        if (!registry.exists(currency)) {
-            logger.warning("addBalance ignorado: a moeda '" + currency + "' não existe no config.yml.");
+        if (!registry.exists(currency) || !isValid(amount) || amount == 0) {
+            if (!registry.exists(currency)) {
+                logger.warning("addBalance ignorado: a moeda '" + currency + "' não existe no config.yml.");
+            }
             return;
         }
 
@@ -109,10 +111,8 @@ public class EconomyManager implements Economy {
         }
 
         // Só depois de gravar com sucesso, atualiza a memória
-        Map<UUID, Double> currencyBalances =
-                balances.computeIfAbsent(currency, key -> new ConcurrentHashMap<>());
-        currencyBalances.put(from, newFrom);
-        currencyBalances.put(to, newTo);
+        cache(from, currency, newFrom);
+        cache(to, currency, newTo);
         return true;
     }
 
@@ -122,6 +122,91 @@ public class EconomyManager implements Economy {
         // Devolve uma CÓPIA, para quem chama não mexer na lista por dentro
         return new LinkedHashSet<>(registry.ids());
     }
+
+    // ---------------------------------------------------------------
+    // Cheques (não fazem parte da API pública)
+    // ---------------------------------------------------------------
+
+    // O jogador cria um cheque PAGANDO com o próprio saldo. Tudo ou nada:
+    // o saldo é descontado e o cheque registrado na mesma transação.
+    public boolean createChequeFromBalance(String chequeId, UUID owner, String currency, double amount) {
+        if (!registry.exists(currency) || !isValid(amount) || amount == 0) {
+            return false;
+        }
+
+        double balance = getBalance(owner, currency);
+        if (balance < amount) {
+            return false;   // saldo insuficiente
+        }
+
+        double newBalance = balance - amount;
+
+        try {
+            database.createChequeAndDebit(chequeId, currency, amount, owner, newBalance);
+        } catch (SQLException e) {
+            logger.severe("Erro ao criar cheque de " + owner + ": " + e.getMessage());
+            return false;
+        }
+
+        cache(owner, currency, newBalance);
+        return true;
+    }
+
+    // Cheque criado por um administrador: NÃO desconta de ninguém.
+    public boolean createFreeCheque(String chequeId, String creator, String currency, double amount) {
+        if (!registry.exists(currency) || !isValid(amount) || amount == 0) {
+            return false;
+        }
+
+        try {
+            database.createCheque(chequeId, currency, amount, creator);
+        } catch (SQLException e) {
+            logger.severe("Erro ao criar cheque de administrador: " + e.getMessage());
+            return false;
+        }
+        return true;
+    }
+
+    // Resgata um cheque. O valor e a moeda vêm do BANCO, nunca do item:
+    // por isso um item falsificado ou copiado não vale nada.
+    public RedeemResult redeemCheque(String chequeId, UUID player) {
+        Database.ChequeRow cheque;
+        try {
+            cheque = database.findCheque(chequeId);
+        } catch (SQLException e) {
+            logger.severe("Erro ao ler o cheque " + chequeId + ": " + e.getMessage());
+            return RedeemResult.failure(RedeemStatus.ERROR);
+        }
+
+        if (cheque == null) {
+            return RedeemResult.failure(RedeemStatus.INVALID);
+        }
+        if (cheque.redeemed()) {
+            return RedeemResult.failure(RedeemStatus.ALREADY_REDEEMED);
+        }
+        if (!registry.exists(cheque.currency())) {
+            return RedeemResult.failure(RedeemStatus.UNKNOWN_CURRENCY);
+        }
+
+        double newBalance = getBalance(player, cheque.currency()) + cheque.amount();
+
+        try {
+            // Marca como resgatado e credita o saldo, numa transação só
+            if (!database.redeemCheque(chequeId, player, cheque.currency(), newBalance)) {
+                return RedeemResult.failure(RedeemStatus.ALREADY_REDEEMED);
+            }
+        } catch (SQLException e) {
+            logger.severe("Erro ao resgatar o cheque " + chequeId + ": " + e.getMessage());
+            return RedeemResult.failure(RedeemStatus.ERROR);
+        }
+
+        cache(player, cheque.currency(), newBalance);
+        return new RedeemResult(RedeemStatus.OK, cheque.currency(), cheque.amount());
+    }
+
+    // ---------------------------------------------------------------
+    // Uso interno
+    // ---------------------------------------------------------------
 
     // Todos os saldos de uma moeda (jogador -> saldo), em uma CÓPIA.
     // Usado pelo ranking. Não faz parte da API pública.
@@ -147,7 +232,12 @@ public class EconomyManager implements Economy {
             return false;
         }
 
-        balances.computeIfAbsent(currency, key -> new ConcurrentHashMap<>()).put(playerId, newAmount);
+        cache(playerId, currency, newAmount);
         return true;
+    }
+
+    // Atualiza só a cópia na memória (o banco já foi atualizado antes)
+    private void cache(UUID playerId, String currency, double amount) {
+        balances.computeIfAbsent(currency, key -> new ConcurrentHashMap<>()).put(playerId, amount);
     }
 }

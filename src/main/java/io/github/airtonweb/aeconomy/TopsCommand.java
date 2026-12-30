@@ -10,47 +10,41 @@ import java.util.List;
 
 public class TopsCommand implements CommandExecutor {
 
-    // Quantos jogadores aparecem no resumo de cada moeda (só no console)
     private static final int PREVIEW_SIZE = 3;
 
     private final TopRanking ranking;
     private final CurrencyRegistry registry;
     private final TopsMenu menu;
+    private final Messages messages;
 
-    public TopsCommand(TopRanking ranking, CurrencyRegistry registry, TopsMenu menu) {
+    public TopsCommand(TopRanking ranking, CurrencyRegistry registry, TopsMenu menu, Messages messages) {
         this.ranking = ranking;
         this.registry = registry;
         this.menu = menu;
+        this.messages = messages;
     }
 
-    // /tops
     @Override
     public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
-
-        // Jogador: abre o menu
-        if (sender instanceof Player) {
-            menu.openMain((Player) sender);
+        if (sender instanceof Player player) {
+            menu.openMain(player);
             return true;
         }
 
-        // Console: não tem inventário, então mostra o resumo em texto
-        sender.sendMessage("§6§lTOPS");
-
         for (CurrencyInfo currency : registry.all()) {
-            sender.sendMessage(currency.display());
-
+            messages.send(sender, "top.header", "size", String.valueOf(PREVIEW_SIZE), "currency", currency.display());
             List<TopRanking.Entry> top = ranking.getTop(currency.id());
-
             if (top.isEmpty()) {
-                sender.sendMessage("  §7Ninguém no ranking ainda.");
+                messages.send(sender, "top.empty");
                 continue;
             }
-
             int shown = Math.min(PREVIEW_SIZE, top.size());
             for (int i = 0; i < shown; i++) {
                 TopRanking.Entry entry = top.get(i);
-                sender.sendMessage("  §e" + (i + 1) + "º §f" + entry.name()
-                        + " §7- §a" + MoneyFormat.format(entry.amount()));
+                messages.send(sender, "top.entry",
+                        "pos", String.valueOf(i + 1),
+                        "player", entry.name(),
+                        "amount", MoneyFormat.format(entry.amount()));
             }
         }
         return true;

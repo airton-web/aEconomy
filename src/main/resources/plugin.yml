@@ -17,11 +17,22 @@ commands:
   tops:
     description: Open the menu with the top players of every currency.
     usage: /tops
+  cheque:
+    description: Create cheques from your balance, or give cheques (admin).
+    aliases: [cheques]
+    usage: "/cheque criar <moeda> <valor> | /cheque dar <jogador> <moeda> <valor|%>"
+  aeconomy:
+    description: Comando administrativo do aEconomy.
+    aliases: [aeco]
+    usage: /aeconomy reload
 
 permissions:
   aeconomy.admin:
-    description: Allows managing player balances
+    description: Allows managing player balances and giving cheques
     default: op
   aeconomy.enviar:
     description: Allows sending money to other players
+    default: true
+  aeconomy.cheque:
+    description: Allows creating cheques with your own balance
     default: true

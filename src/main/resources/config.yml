@@ -1,3 +1,9 @@
+# Configurações visuais
+prefix: "<dark_gray>[<gradient:#F7971E:#FFD200>aEconomy</gradient><dark_gray>]<white> "
+
+small-caps:
+  enabled: true
+
 # Moedas do servidor.
 #
 # O nome da chave (coins, cash, tokens) é o ID da moeda: é o que se digita nos
@@ -5,7 +11,7 @@
 # A PRIMEIRA moeda da lista é a principal (usada no /moneytop sem argumento).
 #
 #   name:          nome que aparece para os jogadores
-#   color:         código de cor com & (&a = verde, &6 = dourado, &d = rosa...)
+#   color:         código de cor (&a, &6, &#RRGGBB...)
 #   transferable:  true = os jogadores podem enviar entre si com /saldo enviar
 #   icon:          item do Minecraft que representa a moeda no menu /tops
 
