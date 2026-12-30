@@ -1,99 +1,88 @@
 # aEconomy
 
-A multi-currency economy plugin for Paper servers, with a public API for other plugins
-(like [aSell](https://github.com/airton-web/aSell)).
+Plugin de multi-economias para servidores **Paper 1.21+**, com banco **SQLite** (modo `WAL` + transações atômicas), cheques à prova de duplicação, menu interativo `/tops` com suporte a rankings externos (como o **aFarm**), visual **Small Caps + degradês MiniMessage**, **PlaceholderAPI** e API pública para outros plugins.
 
-> 🚧 Work in progress, created by [airton-web](https://github.com/airton-web)
-> as part of my journey learning Java plugin development.
+---
 
-## Features
+## Funcionalidades
 
-- Multiple currencies defined in `config.yml` (name, color, icon, transferable or not)
-- Balances saved in a SQLite database
-- Player-to-player transfers that are all-or-nothing (database transaction)
-- Admin commands to give, remove and set balances
-- Top 10 ranking per currency, refreshed every 5 minutes
-- `/tops` opens an inventory menu: one item per currency, click to see the top 10 with player heads
-- Cheques: physical paper items worth a currency amount. Players create them from their own balance; admins can give free ones, including a percentage of the top 10 total
-- Short value format: `1.5K`, `2M`, `3B` ... up to `N` (10^30), for display and input
-- PlaceholderAPI support (works with TAB scoreboards)
-- A small API (`Economy`) that other plugins can use through Bukkit's `ServicesManager`
+- **Múltiplas moedas configuráveis (`config.yml`):** defina quantas moedas quiser (`coins`, `cash`, `tokens`, etc.) com nome, cor, ícone e regra `transferable`.
+- **Banco SQLite seguro:** transações tudo-ou-nada para transferências e cheques, com `PRAGMA journal_mode=WAL` e `busy_timeout=5000`.
+- **Mensagens 100% customizáveis (`messages.yml`):** suporte a Small Caps (`small-caps.enabled`), degradês `<gradient:#cor1:#cor2>`, hex `&#RRGGBB` e códigos `&`, com merge automático de chaves novas.
+- **Menu `/tops` completo:**
+  - Menu principal com prévia do Top 3, **seu saldo** e **sua posição atual** em cada moeda.
+  - Tela de detalhes (45 slots) com Top 10 em cabeças, porcentagem de fatia do Top 10, **Sua Posição**, botão **Atualizar Ranking** e **Voltar**.
+  - **Rankings externos (`ExternalTopProvider`):** exibe automaticamente rankings publicados por outros plugins (ex.: **Farm Top** do [aFarm](https://github.com/airton-web/aFarm)).
+- **Sistema de Cheques seguros:**
+  - Itens de papel com brilho encantado e código único no PDC (valor e moeda ficam apenas no banco, impedindo falsificação ou duplicação).
+  - Jogadores criam cheques do próprio saldo; admins podem criar cheques sem custo com valor fixo (`1B`, `2.5M`) ou porcentagem da soma do Top 10 (`15%`).
+  - Feedback sonoro e action bar ao resgatar.
+- **Formatação abreviada (`MoneyFormat`):** `1.5K`, `2M`, `3B` ... até `N` (`10^30`), tanto na exibição quanto na entrada de comandos.
+- **PlaceholderAPI** e comando **`/aeconomy reload`**.
 
-## Requirements
+---
 
-- Paper 1.21.x and Java 21
-- [PlaceholderAPI](https://www.spigotmc.org/resources/placeholderapi.6245/) (optional)
+## Requisitos
 
-## Configuration
+- **Java:** 21+
+- **Servidor:** Paper 1.21+
+- **Opcional:** [PlaceholderAPI](https://www.spigotmc.org/resources/placeholderapi.6245/) (`softdepend`)
 
-Currencies are defined in `plugins/aEconomy/config.yml`:
+---
 
-```yaml
-currencies:
-  coins:
-    name: "Coins"
-    color: "&a"
-    transferable: true
-    icon: "GOLD_INGOT"
-```
+## Comandos e Permissões
 
-The first currency is the main one. To add a new currency, just add a new block and restart.
+| Comando | Aliases | Uso | Permissão | Descrição |
+| :--- | :--- | :--- | :--- | :--- |
+| `/saldo` | `/balance`, `/bal` | `/saldo [moeda]` | — | Mostra todos os saldos ou o saldo de uma moeda. |
+| `/saldo enviar` | — | `/saldo enviar <jogador> <moeda> <valor>` | `aeconomy.enviar` | Transfere dinheiro para outro jogador. |
+| `/saldo dar` | — | `/saldo dar <jogador> <moeda> <valor>` | `aeconomy.admin` | Adiciona saldo a um jogador. |
+| `/saldo remover` | — | `/saldo remover <jogador> <moeda> <valor>` | `aeconomy.admin` | Remove saldo de um jogador. |
+| `/saldo setar` | — | `/saldo setar <jogador> <moeda> <valor>` | `aeconomy.admin` | Define o saldo exato de um jogador. |
+| `/moneytop` | `/baltop`, `/mt` | `/moneytop [moeda]` | — | Exibe o Top 10 no chat. |
+| `/tops` | — | `/tops` | — | Abre o menu gráfico de rankings (moedas + rankings externos). |
+| `/cheque criar` | `/cheques` | `/cheque criar <moeda> <valor>` | `aeconomy.cheque` | Cria um cheque usando seu próprio saldo. |
+| `/cheque dar` | `/cheques` | `/cheque dar <jogador> <moeda> <valor\|%>` | `aeconomy.admin` | Entrega um cheque sem custo (aceita `%` da soma do Top 10). |
+| `/aeconomy` | `/aeco` | `/aeconomy reload` | `aeconomy.admin` | Recarrega `config.yml`, `messages.yml`, moedas e ranking. |
 
-## Commands
+---
 
-| Command | Description | Permission |
-|---|---|---|
-| `/saldo` | Show all your balances | - |
-| `/saldo <currency>` | Show one balance | - |
-| `/saldo enviar <player> <currency> <amount>` | Send money to another player | `aeconomy.enviar` |
-| `/saldo dar <player> <currency> <amount>` | Give money | `aeconomy.admin` |
-| `/saldo remover <player> <currency> <amount>` | Remove money | `aeconomy.admin` |
-| `/saldo setar <player> <currency> <amount>` | Set a balance | `aeconomy.admin` |
-| `/moneytop [currency]` | Show the top 10 richest players in chat | - |
-| `/tops` | Open the tops menu | - |
-| `/cheque criar <currency> <amount>` | Create a cheque using your own balance | `aeconomy.cheque` |
-| `/cheque dar <player> <currency> <amount>` | Give a free cheque. The amount can be `1B`, `2.5M` or a percentage like `15%` (of the sum of the top 10) | `aeconomy.admin` |
+## Placeholders (PlaceholderAPI)
 
-Amounts accept suffixes, like `1500`, `1.5k`, `2M` or `3B`.
+| Placeholder | Exemplo / Retorno |
+| :--- | :--- |
+| `%aeconomy_<moeda>%` | `1500.00` |
+| `%aeconomy_<moeda>_short%` | `1.5K` |
+| `%aeconomy_<moeda>_short_<0-4>%` | `1.50K` (casas decimais fixas) |
+| `%aeconomy_top_<moeda>_<1-10>_name%` | Nome do jogador naquela posição |
+| `%aeconomy_top_<moeda>_<1-10>_value%` | Saldo abreviado daquela posição |
 
-## Cheques
+---
 
-A cheque is a paper item. Right-click it to redeem the money.
+## API para outros plugins
 
-- The item only stores a unique code. The currency and the amount live in the database,
-  so a forged or edited item is worthless.
-- A cheque can only be redeemed once, even if the item was duplicated.
-- Creating a cheque from your balance and redeeming it are single database transactions (all-or-nothing).
-- Currencies with `transferable: false` cannot be turned into cheques by players.
-
-## Placeholders
-
-| Placeholder | Example |
-|---|---|
-| `%aeconomy_<currency>%` | `1500.00` |
-| `%aeconomy_<currency>_short%` | `1.5K` |
-| `%aeconomy_<currency>_short_<0-4>%` | `1.50K` (fixed decimals) |
-| `%aeconomy_top_<currency>_<1-10>_name%` | Name of the player at that position |
-| `%aeconomy_top_<currency>_<1-10>_value%` | Their balance, in short format |
-
-## Using the API
-
+### 1. Economia (`Economy`)
 ```java
 RegisteredServiceProvider<Economy> registration =
         getServer().getServicesManager().getRegistration(Economy.class);
-
 if (registration != null) {
     Economy economy = registration.getProvider();
     economy.addBalance(player.getUniqueId(), "coins", 100);
 }
 ```
 
-Add `depend: [aEconomy]` to your `plugin.yml` so it loads first.
-
-## Building
-
-```
-mvn clean package
+### 2. Rankings extras no `/tops` (`ExternalTopProvider`)
+```java
+getServer().getServicesManager().register(
+        ExternalTopProvider.class, myProvider, this, ServicePriority.Normal);
 ```
 
-The jar is created at `target/aEconomy.jar`.
+---
+
+## Como compilar
+
+```bash
+mvn clean install
+```
+
+O JAR gerado ficará em `target/aEconomy.jar` (e `install` disponibiliza a API no repositório Maven local para `aSell` e `aFarm`).
