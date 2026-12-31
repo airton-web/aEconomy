@@ -1,5 +1,5 @@
 # Configurações visuais
-prefix: "<dark_gray>[<gradient:#F7971E:#FFD200>aEconomy</gradient><dark_gray>]<white> "
+prefix: ""
 
 small-caps:
   enabled: true
