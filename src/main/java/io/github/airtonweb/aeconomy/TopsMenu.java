@@ -27,12 +27,16 @@ import java.util.Map;
 
 public class TopsMenu implements Listener {
 
-    private static final int MAIN_SIZE = 27;
+    private static final int MAIN_SIZE = 45;
     private static final int DETAIL_SIZE = 45;
-    private static final int[] POSITION_SLOTS = {11, 12, 13, 14, 15, 20, 21, 22, 23, 24};
-    private static final int REFRESH_SLOT = 36;
+    // Pódio estilizado: #1 no topo central (13), #2 e #3 abaixo (21, 23), #4-#10 na fileira inferior (28-34)
+    private static final int[] POSITION_SLOTS = {13, 21, 23, 28, 29, 30, 31, 32, 33, 34};
+    private static final int[] CURRENCY_ROW = {11, 13, 15, 10, 12, 14, 16};
+    private static final int[] EXTERNAL_ROW = {29, 31, 33, 28, 30, 32, 34};
+    private static final int MAIN_PROFILE_SLOT = 4;
+    private static final int REFRESH_SLOT = 38;
     private static final int SELF_SLOT = 40;
-    private static final int BACK_SLOT = 44;
+    private static final int BACK_SLOT = 42;
     private static final int PREVIEW_SIZE = 3;
 
     private final Economy economy;
@@ -70,30 +74,65 @@ public class TopsMenu implements Listener {
         Inventory inventory = Bukkit.createInventory(holder, MAIN_SIZE, messages.get("menu.main-title"));
         holder.inventory = inventory;
 
-        fill(inventory);
+        fillStyled(inventory, 5);
+
+        // Slot 4: Resumo da carteira do jogador (estilo scoreboard)
+        inventory.setItem(MAIN_PROFILE_SLOT, buildWalletSummaryHead(player));
 
         List<CurrencyInfo> currencies = new ArrayList<>(registry.all());
         List<ExternalTopProvider> externals = getExternalProviders();
 
-        int totalItems = Math.min(currencies.size() + externals.size(), 9);
-        int start = 9 + (9 - totalItems) / 2;
-        int offset = 0;
-
-        for (CurrencyInfo currency : currencies) {
-            if (offset >= 9) break;
-            int slot = start + offset++;
-            inventory.setItem(slot, currencyItem(player, currency));
-            holder.currencySlots.put(slot, currency.id());
+        // Linha 2: Moedas do aEconomy (Coins, Tokens, Cash...)
+        int[] curSlots = pickCenteredSlots(10, currencies.size(), CURRENCY_ROW);
+        for (int i = 0; i < curSlots.length; i++) {
+            CurrencyInfo currency = currencies.get(i);
+            inventory.setItem(curSlots[i], currencyItem(player, currency));
+            holder.currencySlots.put(curSlots[i], currency.id());
         }
 
-        for (ExternalTopProvider provider : externals) {
-            if (offset >= 9) break;
-            int slot = start + offset++;
-            inventory.setItem(slot, externalItem(player, provider));
-            holder.externalSlots.put(slot, provider.id());
+        // Linha 4: Rankings Extras (Farm, Lenhas, Tempo Online...)
+        int[] extSlots = pickCenteredSlots(28, externals.size(), EXTERNAL_ROW);
+        for (int i = 0; i < extSlots.length; i++) {
+            ExternalTopProvider provider = externals.get(i);
+            inventory.setItem(extSlots[i], externalItem(player, provider));
+            holder.externalSlots.put(extSlots[i], provider.id());
         }
 
         player.openInventory(inventory);
+    }
+
+    private int[] pickCenteredSlots(int rowStart, int count, int[] presets) {
+        int safe = Math.min(count, 7);
+        if (safe <= 0) return new int[0];
+        if (safe == 1) return new int[]{rowStart + 3};
+        if (safe == 2) return new int[]{rowStart + 2, rowStart + 4};
+        if (safe == 3) return new int[]{presets[0], presets[1], presets[2]};
+        int[] out = new int[safe];
+        int start = rowStart + (7 - safe) / 2;
+        for (int i = 0; i < safe; i++) out[i] = start + i;
+        return out;
+    }
+
+    private ItemStack buildWalletSummaryHead(Player player) {
+        ItemStack head = new ItemStack(Material.PLAYER_HEAD);
+        SkullMeta meta = (SkullMeta) head.getItemMeta();
+        meta.setOwningPlayer(player);
+        meta.displayName(messages.format("<gradient:#FF4E00:#FFD700><bold>Sua Carteira</bold></gradient>"));
+
+        List<Component> lore = new ArrayList<>();
+        lore.add(Component.empty());
+        for (CurrencyInfo cur : registry.all()) {
+            double bal = economy.getBalance(player.getUniqueId(), cur.id());
+            int rank = ranking.getRankOf(cur.id(), player.getUniqueId());
+            String rankSuffix = rank > 0 ? " &8(&e#" + rank + "&8)" : "";
+            lore.add(messages.format(" &8▪ &f" + cur.display() + "&7: &a" + MoneyFormat.format(bal) + rankSuffix));
+        }
+        lore.add(Component.empty());
+        lore.add(messages.format("&7Clique em qualquer categoria abaixo"));
+        lore.add(messages.format("&7para ver o Top 10 completo!"));
+        meta.lore(lore);
+        head.setItemMeta(meta);
+        return head;
     }
 
     public void openCurrency(Player player, CurrencyInfo currency) {
@@ -105,7 +144,7 @@ public class TopsMenu implements Listener {
         );
         holder.inventory = inventory;
 
-        fill(inventory);
+        fillStyled(inventory, 5);
 
         List<TopRanking.Entry> top = ranking.getTop(currency.id());
         double topSum = 0;
@@ -136,7 +175,7 @@ public class TopsMenu implements Listener {
         );
         holder.inventory = inventory;
 
-        fill(inventory);
+        fillStyled(inventory, 5);
 
         List<ExternalTopProvider.TopEntry> top = provider.getTop(TopRanking.SIZE);
         long topSum = 0;
@@ -404,18 +443,21 @@ public class TopsMenu implements Listener {
         return item;
     }
 
-    private void fill(Inventory inventory) {
-        ItemStack filler = item(Material.GRAY_STAINED_GLASS_PANE, Component.text(" "), List.of());
-        for (int slot = 0; slot < inventory.getSize(); slot++) {
-            inventory.setItem(slot, filler);
+    private void fillStyled(Inventory inventory, int rows) {
+        ItemStack border = item(Material.BLACK_STAINED_GLASS_PANE, Component.empty(), List.of());
+        ItemStack inner = item(Material.GRAY_STAINED_GLASS_PANE, Component.empty(), List.of());
+        int size = rows * 9;
+        for (int slot = 0; slot < size; slot++) {
+            int r = slot / 9, c = slot % 9;
+            inventory.setItem(slot, (r == 0 || r == rows - 1 || c == 0 || c == 8) ? border : inner);
         }
     }
 
     private String positionTag(int position) {
         return switch (position) {
-            case 1 -> "<gradient:#F7971E:#FFD200>#1</gradient>";
-            case 2 -> "<gradient:#D7D2CC:#304352>#2</gradient>";
-            case 3 -> "<gradient:#D1913C:#B06AB3>#3</gradient>";
+            case 1 -> "<gradient:#FF4E00:#FFD700><bold>★ #1</bold></gradient>";
+            case 2 -> "<gradient:#D7D2CC:#FFFFFF><bold>◆ #2</bold></gradient>";
+            case 3 -> "<gradient:#D1913C:#FFAA00><bold>◆ #3</bold></gradient>";
             default -> "&e#" + position;
         };
     }
