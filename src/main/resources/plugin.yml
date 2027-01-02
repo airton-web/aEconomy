@@ -10,6 +10,17 @@ commands:
     description: Show your balances, send money or manage balances (admin).
     aliases: [balance, bal]
     usage: "/saldo [moeda | enviar|dar|remover|setar <jogador> <moeda> <valor>]"
+  coins:
+    description: Ver saldo, enviar ou ver o Top 10 de Coins.
+    aliases: [coin, money]
+    usage: "/coins [top | enviar <jogador> <valor>]"
+  cash:
+    description: Ver saldo, enviar ou ver o Top 10 de Cash.
+    usage: "/cash [top | enviar <jogador> <valor>]"
+  tokens:
+    description: Ver saldo, enviar ou ver o Top 10 de Tokens.
+    aliases: [token]
+    usage: "/tokens [top | enviar <jogador> <valor>]"
   moneytop:
     description: Show the richest players.
     aliases: [baltop, mt]

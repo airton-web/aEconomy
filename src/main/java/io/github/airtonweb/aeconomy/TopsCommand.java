@@ -58,6 +58,10 @@ public class TopsCommand implements CommandExecutor, TabCompleter {
     }
 
     public void sendCurrencyTop(CommandSender sender, CurrencyInfo currency) {
+        sendCurrencyTop(sender, currency, true);
+    }
+
+    public void sendCurrencyTop(CommandSender sender, CurrencyInfo currency, boolean showCategoryBar) {
         sender.sendMessage(Component.empty());
         sender.sendMessage(messages.format(" <gradient:#FF4E00:#FFD700><bold>TOP " + TopRanking.SIZE + "</bold></gradient> &8» " + currency.display()));
         sender.sendMessage(Component.empty());
@@ -80,7 +84,9 @@ public class TopsCommand implements CommandExecutor, TabCompleter {
             String rankStr = myRank > 0 ? "&e#" + myRank : "&7-";
             sender.sendMessage(Component.empty());
             sender.sendMessage(messages.format("  &7Sua posição: " + rankStr + " &8(&a" + MoneyFormat.format(myBal) + " " + currency.display() + "&8)"));
-            sendCategoryBar(player, currency.id());
+            if (showCategoryBar) {
+                sendCategoryBar(player, currency.id());
+            }
         }
         sender.sendMessage(Component.empty());
     }

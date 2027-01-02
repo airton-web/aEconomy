@@ -57,6 +57,11 @@ public final class aEconomy extends JavaPlugin {
         TopCommand topCommand = new TopCommand(registry, topsCommand, messages);
         registerCommand("moneytop", topCommand, topCommand);
 
+        for (String curId : List.of("coins", "cash", "tokens")) {
+            CurrencyCommand curCmd = new CurrencyCommand(curId, economy, registry, saldoCommand, topsCommand, messages);
+            registerCommand(curId, curCmd, curCmd);
+        }
+
         ChequeItems chequeItems = new ChequeItems(this, messages);
         getServer().getPluginManager().registerEvents(
                 new ChequeListener(economy, registry, chequeItems, messages), this);
