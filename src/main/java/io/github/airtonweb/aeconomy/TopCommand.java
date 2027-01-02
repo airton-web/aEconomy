@@ -1,11 +1,9 @@
 package io.github.airtonweb.aeconomy;
 
-import io.github.airtonweb.aeconomy.api.MoneyFormat;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabCompleter;
-import org.bukkit.entity.Player;
 import org.bukkit.util.StringUtil;
 
 import java.util.ArrayList;
@@ -13,15 +11,13 @@ import java.util.List;
 
 public class TopCommand implements CommandExecutor, TabCompleter {
 
-    private final TopRanking ranking;
     private final CurrencyRegistry registry;
-    private final TopsMenu menu;
+    private final TopsCommand topsCommand;
     private final Messages messages;
 
-    public TopCommand(TopRanking ranking, CurrencyRegistry registry, TopsMenu menu, Messages messages) {
-        this.ranking = ranking;
+    public TopCommand(CurrencyRegistry registry, TopsCommand topsCommand, Messages messages) {
         this.registry = registry;
-        this.menu = menu;
+        this.topsCommand = topsCommand;
         this.messages = messages;
     }
 
@@ -35,26 +31,7 @@ public class TopCommand implements CommandExecutor, TabCompleter {
             return true;
         }
 
-        if (sender instanceof Player player) {
-            menu.openCurrency(player, currency);
-            return true;
-        }
-
-        List<TopRanking.Entry> top = ranking.getTop(currency.id());
-        messages.send(sender, "top.header", "size", String.valueOf(TopRanking.SIZE), "currency", currency.display());
-
-        if (top.isEmpty()) {
-            messages.send(sender, "top.empty");
-            return true;
-        }
-
-        for (int i = 0; i < top.size(); i++) {
-            TopRanking.Entry entry = top.get(i);
-            messages.send(sender, "top.entry",
-                    "pos", String.valueOf(i + 1),
-                    "player", entry.name(),
-                    "amount", MoneyFormat.format(entry.amount()));
-        }
+        topsCommand.sendCurrencyTop(sender, currency);
         return true;
     }
 

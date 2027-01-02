@@ -51,11 +51,10 @@ public final class aEconomy extends JavaPlugin {
         SaldoCommand saldoCommand = new SaldoCommand(economy, registry, messages);
         registerCommand("saldo", saldoCommand, saldoCommand);
 
-        TopsMenu topsMenu = new TopsMenu(economy, ranking, registry, messages);
-        getServer().getPluginManager().registerEvents(topsMenu, this);
-        registerCommand("tops", new TopsCommand(ranking, registry, topsMenu, messages), null);
+        TopsCommand topsCommand = new TopsCommand(economy, ranking, registry, messages);
+        registerCommand("tops", topsCommand, topsCommand);
 
-        TopCommand topCommand = new TopCommand(ranking, registry, topsMenu, messages);
+        TopCommand topCommand = new TopCommand(registry, topsCommand, messages);
         registerCommand("moneytop", topCommand, topCommand);
 
         ChequeItems chequeItems = new ChequeItems(this, messages);
