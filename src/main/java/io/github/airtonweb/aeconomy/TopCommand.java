@@ -5,6 +5,7 @@ import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabCompleter;
+import org.bukkit.entity.Player;
 import org.bukkit.util.StringUtil;
 
 import java.util.ArrayList;
@@ -14,11 +15,13 @@ public class TopCommand implements CommandExecutor, TabCompleter {
 
     private final TopRanking ranking;
     private final CurrencyRegistry registry;
+    private final TopsMenu menu;
     private final Messages messages;
 
-    public TopCommand(TopRanking ranking, CurrencyRegistry registry, Messages messages) {
+    public TopCommand(TopRanking ranking, CurrencyRegistry registry, TopsMenu menu, Messages messages) {
         this.ranking = ranking;
         this.registry = registry;
+        this.menu = menu;
         this.messages = messages;
     }
 
@@ -29,6 +32,11 @@ public class TopCommand implements CommandExecutor, TabCompleter {
         CurrencyInfo currency = registry.get(id);
         if (currency == null) {
             messages.send(sender, "saldo.unknown-currency", "currencies", String.join(", ", registry.ids()));
+            return true;
+        }
+
+        if (sender instanceof Player player) {
+            menu.openCurrency(player, currency);
             return true;
         }
 

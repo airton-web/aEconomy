@@ -7,6 +7,7 @@ import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.Sound;
+import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
@@ -27,17 +28,13 @@ import java.util.Map;
 
 public class TopsMenu implements Listener {
 
-    private static final int MAIN_SIZE = 45;
-    private static final int DETAIL_SIZE = 45;
-    // Pódio estilizado: #1 no topo central (13), #2 e #3 abaixo (21, 23), #4-#10 na fileira inferior (28-34)
-    private static final int[] POSITION_SLOTS = {13, 21, 23, 28, 29, 30, 31, 32, 33, 34};
-    private static final int[] CURRENCY_ROW = {11, 13, 15, 10, 12, 14, 16};
-    private static final int[] EXTERNAL_ROW = {29, 31, 33, 28, 30, 32, 34};
-    private static final int MAIN_PROFILE_SLOT = 4;
-    private static final int REFRESH_SLOT = 38;
-    private static final int SELF_SLOT = 40;
-    private static final int BACK_SLOT = 42;
-    private static final int PREVIEW_SIZE = 3;
+    private static final int MENU_SIZE = 54;
+    // Pódio aberto em 54 slots (sem vidro poluindo o fundo):
+    // #1 no topo (22), #2 e #3 abaixo (30, 32), #4-#10 na fileira 5 (37-43)
+    private static final int[] PODIUM_SLOTS = {22, 30, 32, 37, 38, 39, 40, 41, 42, 43};
+    private static final int REFRESH_SLOT = 48;
+    private static final int SELF_SLOT = 49;
+    private static final int CLOSE_SLOT = 50;
 
     private final Economy economy;
     private final TopRanking ranking;
@@ -51,16 +48,33 @@ public class TopsMenu implements Listener {
         this.messages = messages;
     }
 
+    private sealed interface Tab permits CurrencyTab, ExternalTab {
+        String id();
+        String displayName();
+        Material icon();
+    }
+
+    private record CurrencyTab(CurrencyInfo currency) implements Tab {
+        @Override public String id() { return currency.id(); }
+        @Override public String displayName() { return currency.display(); }
+        @Override public Material icon() { return currency.icon(); }
+    }
+
+    private record ExternalTab(ExternalTopProvider provider) implements Tab {
+        @Override public String id() { return provider.id(); }
+        @Override public String displayName() { return provider.displayName(); }
+        @Override public Material icon() { return provider.icon(); }
+    }
+
     private static class MenuHolder implements InventoryHolder {
-        private final String currencyId;
-        private final String externalId;
-        private final Map<Integer, String> currencySlots = new HashMap<>();
-        private final Map<Integer, String> externalSlots = new HashMap<>();
+        private final String activeId;
+        private final boolean activeExternal;
+        private final Map<Integer, Tab> tabSlots = new HashMap<>();
         private Inventory inventory;
 
-        private MenuHolder(String currencyId, String externalId) {
-            this.currencyId = currencyId;
-            this.externalId = externalId;
+        private MenuHolder(String activeId, boolean activeExternal) {
+            this.activeId = activeId;
+            this.activeExternal = activeExternal;
         }
 
         @Override
@@ -70,145 +84,299 @@ public class TopsMenu implements Listener {
     }
 
     public void openMain(Player player) {
-        MenuHolder holder = new MenuHolder(null, null);
-        Inventory inventory = Bukkit.createInventory(holder, MAIN_SIZE, messages.get("menu.main-title"));
-        holder.inventory = inventory;
-
-        fillStyled(inventory, 5);
-
-        // Slot 4: Resumo da carteira do jogador (estilo scoreboard)
-        inventory.setItem(MAIN_PROFILE_SLOT, buildWalletSummaryHead(player));
-
-        List<CurrencyInfo> currencies = new ArrayList<>(registry.all());
-        List<ExternalTopProvider> externals = getExternalProviders();
-
-        // Linha 2: Moedas do aEconomy (Coins, Tokens, Cash...)
-        int[] curSlots = pickCenteredSlots(10, currencies.size(), CURRENCY_ROW);
-        for (int i = 0; i < curSlots.length; i++) {
-            CurrencyInfo currency = currencies.get(i);
-            inventory.setItem(curSlots[i], currencyItem(player, currency));
-            holder.currencySlots.put(curSlots[i], currency.id());
+        CurrencyInfo def = registry.get(registry.defaultCurrency());
+        if (def != null) {
+            openCurrency(player, def);
+        } else {
+            List<Tab> tabs = collectTabs();
+            if (!tabs.isEmpty()) {
+                openTab(player, tabs.get(0));
+            }
         }
-
-        // Linha 4: Rankings Extras (Farm, Lenhas, Tempo Online...)
-        int[] extSlots = pickCenteredSlots(28, externals.size(), EXTERNAL_ROW);
-        for (int i = 0; i < extSlots.length; i++) {
-            ExternalTopProvider provider = externals.get(i);
-            inventory.setItem(extSlots[i], externalItem(player, provider));
-            holder.externalSlots.put(extSlots[i], provider.id());
-        }
-
-        player.openInventory(inventory);
     }
 
-    private int[] pickCenteredSlots(int rowStart, int count, int[] presets) {
-        int safe = Math.min(count, 7);
-        if (safe <= 0) return new int[0];
-        if (safe == 1) return new int[]{rowStart + 3};
-        if (safe == 2) return new int[]{rowStart + 2, rowStart + 4};
-        if (safe == 3) return new int[]{presets[0], presets[1], presets[2]};
-        int[] out = new int[safe];
-        int start = rowStart + (7 - safe) / 2;
-        for (int i = 0; i < safe; i++) out[i] = start + i;
-        return out;
+    public boolean openById(Player player, String id) {
+        CurrencyInfo currency = registry.get(id.toLowerCase());
+        if (currency != null) {
+            openCurrency(player, currency);
+            return true;
+        }
+        ExternalTopProvider ext = findExternalProvider(id);
+        if (ext != null) {
+            openExternal(player, ext);
+            return true;
+        }
+        return false;
     }
 
-    private ItemStack buildWalletSummaryHead(Player player) {
+    public void openCurrency(Player player, CurrencyInfo currency) {
+        openTab(player, new CurrencyTab(currency));
+    }
+
+    public void openExternal(Player player, ExternalTopProvider provider) {
+        openTab(player, new ExternalTab(provider));
+    }
+
+    private void openTab(Player player, Tab active) {
+        boolean isExt = active instanceof ExternalTab;
+        MenuHolder holder = new MenuHolder(active.id(), isExt);
+        Component title = messages.format("<gradient:#FF4E00:#FFD700><bold>Rankings</bold></gradient> &8» " + active.displayName());
+        Inventory inv = Bukkit.createInventory(holder, MENU_SIZE, title);
+        holder.inventory = inv;
+
+        // 1. Abas de categorias na Fileira 1 (0-8) + linha indicadora na Fileira 2 (9-17)
+        List<Tab> tabs = collectTabs();
+        int[] slots = pickTabSlots(tabs.size());
+        int activeTabSlot = -1;
+
+        for (int i = 0; i < slots.length; i++) {
+            Tab tab = tabs.get(i);
+            boolean selected = (tab instanceof ExternalTab) == isExt && tab.id().equalsIgnoreCase(active.id());
+            if (selected) activeTabSlot = slots[i];
+            inv.setItem(slots[i], buildTabItem(player, tab, selected));
+            holder.tabSlots.put(slots[i], tab);
+        }
+
+        ItemStack divider = simpleItem(Material.GRAY_STAINED_GLASS_PANE, Component.empty(), List.of(), false);
+        ItemStack activeIndicator = simpleItem(
+                Material.ORANGE_STAINED_GLASS_PANE,
+                messages.format("<gradient:#FF4E00:#FFD700>▲ Aba Selecionada</gradient>"),
+                List.of(),
+                false
+        );
+        for (int col = 0; col < 9; col++) {
+            int sepSlot = 9 + col;
+            inv.setItem(sepSlot, (col == activeTabSlot) ? activeIndicator : divider);
+        }
+
+        // 2. Pódio em espaço aberto (sem spam de vidro nas fileiras 3, 4 e 5)
+        if (active instanceof CurrencyTab ct) {
+            renderCurrencyPodium(inv, player, ct.currency());
+        } else if (active instanceof ExternalTab et) {
+            renderExternalPodium(inv, player, et.provider());
+        }
+
+        // 3. Barra inferior limpa (Fileira 6: Atualizar | Sua Posição | Fechar)
+        inv.setItem(REFRESH_SLOT, simpleItem(
+                Material.CLOCK,
+                messages.format("<gradient:#56AB2F:#A8E063><bold>Atualizar Ranking</bold></gradient>"),
+                List.of(
+                        Component.empty(),
+                        messages.format("&7Clique para atualizar os"),
+                        messages.format("&7valores do ranking agora.")
+                ),
+                false
+        ));
+
+        inv.setItem(CLOSE_SLOT, simpleItem(
+                Material.BARRIER,
+                messages.format("<gradient:#FF416C:#FF4B2B><bold>Fechar</bold></gradient>"),
+                List.of(messages.format("&7Clique para fechar o menu.")),
+                false
+        ));
+
+        player.openInventory(inv);
+    }
+
+    private void renderCurrencyPodium(Inventory inv, Player player, CurrencyInfo currency) {
+        List<TopRanking.Entry> top = ranking.getTop(currency.id());
+        double leaderAmount = top.isEmpty() ? 0.0 : top.get(0).amount();
+
+        for (int i = 0; i < PODIUM_SLOTS.length; i++) {
+            int pos = i + 1;
+            if (i < top.size()) {
+                inv.setItem(PODIUM_SLOTS[i], currencyHead(top.get(i), pos, currency, leaderAmount));
+            } else {
+                inv.setItem(PODIUM_SLOTS[i], emptyPodiumHead(pos));
+            }
+        }
+
+        inv.setItem(SELF_SLOT, selfCurrencyHead(player, currency, top));
+    }
+
+    private void renderExternalPodium(Inventory inv, Player player, ExternalTopProvider provider) {
+        List<ExternalTopProvider.TopEntry> top = provider.getTop(TopRanking.SIZE);
+        long leaderScore = top.isEmpty() ? 0L : top.get(0).score();
+
+        for (int i = 0; i < PODIUM_SLOTS.length; i++) {
+            int pos = i + 1;
+            if (i < top.size()) {
+                inv.setItem(PODIUM_SLOTS[i], externalHead(top.get(i), pos, provider, leaderScore));
+            } else {
+                inv.setItem(PODIUM_SLOTS[i], emptyPodiumHead(pos));
+            }
+        }
+
+        inv.setItem(SELF_SLOT, selfExternalHead(player, provider, top));
+    }
+
+    private ItemStack buildTabItem(Player player, Tab tab, boolean selected) {
+        List<Component> lore = new ArrayList<>();
+        lore.add(Component.empty());
+
+        if (tab instanceof CurrencyTab ct) {
+            CurrencyInfo cur = ct.currency();
+            List<TopRanking.Entry> top = ranking.getTop(cur.id());
+            if (top.isEmpty()) {
+                lore.add(messages.format(" &8▪ &7Líder: &8Ninguém ainda"));
+            } else {
+                TopRanking.Entry first = top.get(0);
+                lore.add(messages.format(" &8▪ &7Líder: &6" + first.name() + " &8(&a" + MoneyFormat.format(first.amount()) + "&8)"));
+            }
+            double myBal = economy.getBalance(player.getUniqueId(), cur.id());
+            int myRank = ranking.getRankOf(cur.id(), player.getUniqueId());
+            lore.add(messages.format(" &8▪ &7Você: &f" + MoneyFormat.format(myBal) + (myRank > 0 ? " &8(&e#" + myRank + "&8)" : "")));
+        } else if (tab instanceof ExternalTab et) {
+            ExternalTopProvider prov = et.provider();
+            List<ExternalTopProvider.TopEntry> top = prov.getTop(1);
+            if (top.isEmpty()) {
+                lore.add(messages.format(" &8▪ &7Líder: &8Ninguém ainda"));
+            } else {
+                ExternalTopProvider.TopEntry first = top.get(0);
+                lore.add(messages.format(" &8▪ &7Líder: &6" + first.name() + " &8(&a" + MoneyFormat.format(first.score()) + "&8)"));
+            }
+            long myScore = prov.getScore(player.getUniqueId());
+            int myRank = prov.getRank(player.getUniqueId());
+            lore.add(messages.format(" &8▪ &7Você: &f" + MoneyFormat.format(myScore) + (myRank > 0 ? " &8(&e#" + myRank + "&8)" : "")));
+        }
+
+        lore.add(Component.empty());
+        if (selected) {
+            lore.add(messages.format("&a✔ Visualizando este ranking"));
+        } else {
+            lore.add(messages.format("&e▸ Clique para visualizar"));
+        }
+
+        String titlePrefix = selected ? "&6▸ " : "";
+        return simpleItem(tab.icon(), messages.format(titlePrefix + tab.displayName()), lore, selected);
+    }
+
+    private ItemStack currencyHead(TopRanking.Entry entry, int pos, CurrencyInfo currency, double leaderAmount) {
         ItemStack head = new ItemStack(Material.PLAYER_HEAD);
         SkullMeta meta = (SkullMeta) head.getItemMeta();
-        meta.setOwningPlayer(player);
-        meta.displayName(messages.format("<gradient:#FF4E00:#FFD700><bold>Sua Carteira</bold></gradient>"));
+        meta.setOwningPlayer(Bukkit.getOfflinePlayer(entry.uuid()));
+        meta.displayName(messages.format(positionTitle(pos, entry.name())));
 
         List<Component> lore = new ArrayList<>();
         lore.add(Component.empty());
-        for (CurrencyInfo cur : registry.all()) {
-            double bal = economy.getBalance(player.getUniqueId(), cur.id());
-            int rank = ranking.getRankOf(cur.id(), player.getUniqueId());
-            String rankSuffix = rank > 0 ? " &8(&e#" + rank + "&8)" : "";
-            lore.add(messages.format(" &8▪ &f" + cur.display() + "&7: &a" + MoneyFormat.format(bal) + rankSuffix));
+        lore.add(messages.format(" &8▪ &7Saldo: &a" + MoneyFormat.format(entry.amount()) + " " + currency.display()));
+        if (pos == 1) {
+            lore.add(messages.format(" &8▪ &6👑 Líder do servidor!"));
+        } else if (leaderAmount > entry.amount()) {
+            double diff = leaderAmount - entry.amount();
+            lore.add(messages.format(" &8▪ &7Atrás do #1: &c-" + MoneyFormat.format(diff)));
         }
-        lore.add(Component.empty());
-        lore.add(messages.format("&7Clique em qualquer categoria abaixo"));
-        lore.add(messages.format("&7para ver o Top 10 completo!"));
         meta.lore(lore);
         head.setItemMeta(meta);
         return head;
     }
 
-    public void openCurrency(Player player, CurrencyInfo currency) {
-        MenuHolder holder = new MenuHolder(currency.id(), null);
-        Inventory inventory = Bukkit.createInventory(
-                holder,
-                DETAIL_SIZE,
-                messages.get("menu.currency-title", "size", String.valueOf(TopRanking.SIZE), "currency", currency.display())
-        );
-        holder.inventory = inventory;
+    private ItemStack externalHead(ExternalTopProvider.TopEntry entry, int pos, ExternalTopProvider provider, long leaderScore) {
+        ItemStack head = new ItemStack(Material.PLAYER_HEAD);
+        SkullMeta meta = (SkullMeta) head.getItemMeta();
+        meta.setOwningPlayer(Bukkit.getOfflinePlayer(entry.uuid()));
+        meta.displayName(messages.format(positionTitle(pos, entry.name())));
 
-        fillStyled(inventory, 5);
+        List<Component> lore = new ArrayList<>();
+        lore.add(Component.empty());
+        lore.add(messages.format(" &8▪ &7Total: &a" + MoneyFormat.format(entry.score()) + " &7" + provider.unitLabel()));
+        if (pos == 1) {
+            lore.add(messages.format(" &8▪ &6👑 Líder do servidor!"));
+        } else if (leaderScore > entry.score()) {
+            long diff = leaderScore - entry.score();
+            lore.add(messages.format(" &8▪ &7Atrás do #1: &c-" + MoneyFormat.format(diff)));
+        }
+        meta.lore(lore);
+        head.setItemMeta(meta);
+        return head;
+    }
 
-        List<TopRanking.Entry> top = ranking.getTop(currency.id());
-        double topSum = 0;
-        for (TopRanking.Entry e : top) topSum += e.amount();
+    private ItemStack emptyPodiumHead(int pos) {
+        ItemStack head = new ItemStack(Material.PLAYER_HEAD);
+        ItemMeta meta = head.getItemMeta();
+        meta.displayName(messages.format("&8#" + pos + " &7• &7Vaga disponível"));
+        meta.lore(List.of(
+                Component.empty(),
+                messages.format("&7Jogue para conquistar esta posição!")
+        ));
+        head.setItemMeta(meta);
+        return head;
+    }
 
-        for (int i = 0; i < POSITION_SLOTS.length; i++) {
-            if (i < top.size()) {
-                inventory.setItem(POSITION_SLOTS[i], head(top.get(i), i + 1, currency, topSum));
-            } else {
-                inventory.setItem(POSITION_SLOTS[i], item(
-                        Material.LIGHT_GRAY_STAINED_GLASS_PANE,
-                        messages.get("menu.empty-slot", "pos", String.valueOf(i + 1)),
-                        List.of()
-                ));
+    private ItemStack selfCurrencyHead(Player player, CurrencyInfo currency, List<TopRanking.Entry> top) {
+        ItemStack head = new ItemStack(Material.PLAYER_HEAD);
+        SkullMeta meta = (SkullMeta) head.getItemMeta();
+        meta.setOwningPlayer(player);
+        meta.displayName(messages.format("<gradient:#FF4E00:#FFD700><bold>Sua Posição</bold></gradient>"));
+
+        double myBal = economy.getBalance(player.getUniqueId(), currency.id());
+        int myRank = ranking.getRankOf(currency.id(), player.getUniqueId());
+        String rankText = myRank > 0 ? "&e#" + myRank : "&7Sem ranking";
+
+        List<Component> lore = new ArrayList<>();
+        lore.add(Component.empty());
+        lore.add(messages.format(" &8▪ &7Posição: " + rankText));
+        lore.add(messages.format(" &8▪ &7Saldo: &a" + MoneyFormat.format(myBal) + " " + currency.display()));
+
+        if (myRank == 1) {
+            lore.add(messages.format(" &8▪ &6👑 Você é o líder!"));
+        } else if (myRank > 1 && myRank <= top.size()) {
+            double ahead = top.get(myRank - 2).amount() - myBal;
+            if (ahead > 0) {
+                lore.add(messages.format(" &8▪ &7P/ subir p/ #" + (myRank - 1) + ": &e+" + MoneyFormat.format(ahead)));
+            }
+        } else if (top.size() >= TopRanking.SIZE) {
+            double tenth = top.get(TopRanking.SIZE - 1).amount() - myBal;
+            if (tenth > 0) {
+                lore.add(messages.format(" &8▪ &7P/ entrar no Top 10: &e+" + MoneyFormat.format(tenth)));
             }
         }
 
-        addFooterButtons(inventory, selfHead(player, currency));
-        player.openInventory(inventory);
+        lore.add(Component.empty());
+        lore.add(messages.format("&7Resumo da Carteira:"));
+        for (CurrencyInfo cur : registry.all()) {
+            double bal = economy.getBalance(player.getUniqueId(), cur.id());
+            int r = ranking.getRankOf(cur.id(), player.getUniqueId());
+            lore.add(messages.format(" &8▪ &f" + cur.display() + "&7: &a" + MoneyFormat.format(bal) + (r > 0 ? " &8(&e#" + r + "&8)" : "")));
+        }
+
+        meta.lore(lore);
+        head.setItemMeta(meta);
+        return head;
     }
 
-    public void openExternal(Player player, ExternalTopProvider provider) {
-        MenuHolder holder = new MenuHolder(null, provider.id());
-        Inventory inventory = Bukkit.createInventory(
-                holder,
-                DETAIL_SIZE,
-                messages.get("menu.currency-title", "size", String.valueOf(TopRanking.SIZE), "currency", provider.displayName())
-        );
-        holder.inventory = inventory;
+    private ItemStack selfExternalHead(Player player, ExternalTopProvider provider, List<ExternalTopProvider.TopEntry> top) {
+        ItemStack head = new ItemStack(Material.PLAYER_HEAD);
+        SkullMeta meta = (SkullMeta) head.getItemMeta();
+        meta.setOwningPlayer(player);
+        meta.displayName(messages.format("<gradient:#FF4E00:#FFD700><bold>Sua Posição</bold></gradient>"));
 
-        fillStyled(inventory, 5);
+        long myScore = provider.getScore(player.getUniqueId());
+        int myRank = provider.getRank(player.getUniqueId());
+        String rankText = myRank > 0 ? "&e#" + myRank : "&7Sem ranking";
 
-        List<ExternalTopProvider.TopEntry> top = provider.getTop(TopRanking.SIZE);
-        long topSum = 0;
-        for (ExternalTopProvider.TopEntry e : top) topSum += e.score();
+        List<Component> lore = new ArrayList<>();
+        lore.add(Component.empty());
+        lore.add(messages.format(" &8▪ &7Posição: " + rankText));
+        lore.add(messages.format(" &8▪ &7Total: &a" + MoneyFormat.format(myScore) + " &7" + provider.unitLabel()));
 
-        for (int i = 0; i < POSITION_SLOTS.length; i++) {
-            if (i < top.size()) {
-                inventory.setItem(POSITION_SLOTS[i], externalHead(top.get(i), i + 1, provider, topSum));
-            } else {
-                inventory.setItem(POSITION_SLOTS[i], item(
-                        Material.LIGHT_GRAY_STAINED_GLASS_PANE,
-                        messages.get("menu.empty-slot", "pos", String.valueOf(i + 1)),
-                        List.of()
-                ));
+        if (myRank == 1) {
+            lore.add(messages.format(" &8▪ &6👑 Você é o líder!"));
+        } else if (myRank > 1 && myRank <= top.size()) {
+            long ahead = top.get(myRank - 2).score() - myScore;
+            if (ahead > 0) {
+                lore.add(messages.format(" &8▪ &7P/ subir p/ #" + (myRank - 1) + ": &e+" + MoneyFormat.format(ahead)));
+            }
+        } else if (top.size() >= TopRanking.SIZE) {
+            long tenth = top.get(TopRanking.SIZE - 1).score() - myScore;
+            if (tenth > 0) {
+                lore.add(messages.format(" &8▪ &7P/ entrar no Top 10: &e+" + MoneyFormat.format(tenth)));
             }
         }
 
-        addFooterButtons(inventory, externalSelfHead(player, provider));
-        player.openInventory(inventory);
-    }
-
-    private void addFooterButtons(Inventory inventory, ItemStack selfItem) {
-        inventory.setItem(REFRESH_SLOT, item(
-                Material.SUNFLOWER,
-                messages.get("menu.refresh-name"),
-                List.of(messages.get("menu.refresh-lore"))
-        ));
-        inventory.setItem(SELF_SLOT, selfItem);
-        inventory.setItem(BACK_SLOT, item(
-                Material.ARROW,
-                messages.get("menu.back-name"),
-                List.of(messages.get("menu.back-lore"))
-        ));
+        meta.lore(lore);
+        head.setItemMeta(meta);
+        return head;
     }
 
     @EventHandler
@@ -221,41 +389,32 @@ public class TopsMenu implements Listener {
 
         int slot = event.getSlot();
 
-        if (holder.currencyId == null && holder.externalId == null) {
-            String currencyId = holder.currencySlots.get(slot);
-            if (currencyId != null) {
-                CurrencyInfo currency = registry.get(currencyId);
-                if (currency != null) {
-                    player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.1f);
-                    openCurrency(player, currency);
-                }
-                return;
+        if (slot == CLOSE_SLOT) {
+            player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 0.8f);
+            player.closeInventory();
+            return;
+        }
+
+        if (slot == REFRESH_SLOT) {
+            ranking.refresh();
+            player.playSound(player.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.6f, 1.3f);
+            if (!holder.activeExternal) {
+                CurrencyInfo cur = registry.get(holder.activeId);
+                if (cur != null) openCurrency(player, cur);
+            } else {
+                ExternalTopProvider ext = findExternalProvider(holder.activeId);
+                if (ext != null) openExternal(player, ext);
             }
-            String externalId = holder.externalSlots.get(slot);
-            if (externalId != null) {
-                ExternalTopProvider provider = findExternalProvider(externalId);
-                if (provider != null) {
-                    player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.1f);
-                    openExternal(player, provider);
-                }
-            }
-        } else if (slot == BACK_SLOT) {
-            player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 0.9f);
-            openMain(player);
-        } else if (slot == REFRESH_SLOT) {
-            if (holder.currencyId != null) {
-                CurrencyInfo currency = registry.get(holder.currencyId);
-                if (currency != null) {
-                    ranking.refresh();
-                    player.playSound(player.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.6f, 1.3f);
-                    openCurrency(player, currency);
-                }
-            } else if (holder.externalId != null) {
-                ExternalTopProvider provider = findExternalProvider(holder.externalId);
-                if (provider != null) {
-                    player.playSound(player.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.6f, 1.3f);
-                    openExternal(player, provider);
-                }
+            return;
+        }
+
+        Tab clicked = holder.tabSlots.get(slot);
+        if (clicked != null) {
+            boolean sameTab = (clicked instanceof ExternalTab) == holder.activeExternal
+                    && clicked.id().equalsIgnoreCase(holder.activeId);
+            if (!sameTab) {
+                player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.2f);
+                openTab(player, clicked);
             }
         }
     }
@@ -265,6 +424,17 @@ public class TopsMenu implements Listener {
         if (event.getInventory().getHolder() instanceof MenuHolder) {
             event.setCancelled(true);
         }
+    }
+
+    private List<Tab> collectTabs() {
+        List<Tab> tabs = new ArrayList<>();
+        for (CurrencyInfo cur : registry.all()) {
+            tabs.add(new CurrencyTab(cur));
+        }
+        for (ExternalTopProvider ext : getExternalProviders()) {
+            tabs.add(new ExternalTab(ext));
+        }
+        return tabs;
     }
 
     private List<ExternalTopProvider> getExternalProviders() {
@@ -283,182 +453,44 @@ public class TopsMenu implements Listener {
         return null;
     }
 
-    private ItemStack currencyItem(Player player, CurrencyInfo currency) {
-        List<Component> lore = new ArrayList<>();
-        lore.add(Component.empty());
-
-        List<TopRanking.Entry> top = ranking.getTop(currency.id());
-        if (top.isEmpty()) {
-            lore.add(messages.get("menu.empty-ranking"));
-        } else {
-            int shown = Math.min(PREVIEW_SIZE, top.size());
-            for (int i = 0; i < shown; i++) {
-                TopRanking.Entry entry = top.get(i);
-                lore.add(messages.get("menu.preview-entry",
-                        "pos_tag", positionTag(i + 1),
-                        "player", entry.name(),
-                        "amount", MoneyFormat.format(entry.amount())));
-            }
-        }
-
-        double myBalance = economy.getBalance(player.getUniqueId(), currency.id());
-        int myRank = ranking.getRankOf(currency.id(), player.getUniqueId());
-        lore.add(Component.empty());
-        lore.add(messages.get("menu.your-balance", "amount", MoneyFormat.format(myBalance)));
-        lore.add(messages.get("menu.your-rank", "rank", myRank > 0 ? "#" + myRank : "-"));
-        lore.add(Component.empty());
-        lore.add(messages.get("menu.click-to-open", "size", String.valueOf(TopRanking.SIZE)));
-
-        return item(currency.icon(), messages.format(currency.display()), lore);
+    private int[] pickTabSlots(int count) {
+        int safe = Math.min(count, 9);
+        return switch (safe) {
+            case 0 -> new int[0];
+            case 1 -> new int[]{4};
+            case 2 -> new int[]{3, 5};
+            case 3 -> new int[]{2, 4, 6};
+            case 4 -> new int[]{1, 3, 5, 7};
+            case 5 -> new int[]{2, 3, 4, 5, 6};
+            case 6 -> new int[]{1, 2, 3, 5, 6, 7};
+            case 7 -> new int[]{1, 2, 3, 4, 5, 6, 7};
+            case 8 -> new int[]{0, 1, 2, 3, 5, 6, 7, 8};
+            default -> new int[]{0, 1, 2, 3, 4, 5, 6, 7, 8};
+        };
     }
 
-    private ItemStack externalItem(Player player, ExternalTopProvider provider) {
-        List<Component> lore = new ArrayList<>();
-        lore.add(Component.empty());
-
-        List<ExternalTopProvider.TopEntry> top = provider.getTop(PREVIEW_SIZE);
-        if (top.isEmpty()) {
-            lore.add(messages.get("menu.empty-ranking"));
-        } else {
-            for (int i = 0; i < top.size(); i++) {
-                ExternalTopProvider.TopEntry entry = top.get(i);
-                lore.add(messages.get("menu.preview-entry",
-                        "pos_tag", positionTag(i + 1),
-                        "player", entry.name(),
-                        "amount", MoneyFormat.format(entry.score())));
-            }
-        }
-
-        long myScore = provider.getScore(player.getUniqueId());
-        int myRank = provider.getRank(player.getUniqueId());
-        lore.add(Component.empty());
-        lore.add(messages.get("menu.your-score",
-                "amount", MoneyFormat.format(myScore),
-                "unit", provider.unitLabel()));
-        lore.add(messages.get("menu.your-rank", "rank", myRank > 0 ? "#" + myRank : "-"));
-        lore.add(Component.empty());
-        lore.add(messages.get("menu.click-to-open", "size", String.valueOf(TopRanking.SIZE)));
-
-        return item(provider.icon(), messages.format(provider.displayName()), lore);
-    }
-
-    private ItemStack head(TopRanking.Entry entry, int position, CurrencyInfo currency, double topSum) {
-        ItemStack item = new ItemStack(Material.PLAYER_HEAD);
-        SkullMeta meta = (SkullMeta) item.getItemMeta();
-        meta.setOwningPlayer(Bukkit.getOfflinePlayer(entry.uuid()));
-        meta.displayName(messages.get("menu.head-name",
-                "pos_tag", positionTag(position),
-                "player", entry.name()));
-
-        List<Component> lore = new ArrayList<>();
-        lore.add(Component.empty());
-        lore.add(messages.get("menu.head-balance",
-                "amount", MoneyFormat.format(entry.amount()),
-                "currency", currency.display()));
-        if (topSum > 0) {
-            int pct = (int) Math.round((entry.amount() / topSum) * 100.0);
-            lore.add(messages.get("menu.head-share",
-                    "size", String.valueOf(TopRanking.SIZE),
-                    "percent", String.valueOf(pct)));
-        }
-        meta.lore(lore);
-
-        item.setItemMeta(meta);
-        return item;
-    }
-
-    private ItemStack externalHead(ExternalTopProvider.TopEntry entry, int position,
-                                   ExternalTopProvider provider, long topSum) {
-        ItemStack item = new ItemStack(Material.PLAYER_HEAD);
-        SkullMeta meta = (SkullMeta) item.getItemMeta();
-        meta.setOwningPlayer(Bukkit.getOfflinePlayer(entry.uuid()));
-        meta.displayName(messages.get("menu.head-name",
-                "pos_tag", positionTag(position),
-                "player", entry.name()));
-
-        List<Component> lore = new ArrayList<>();
-        lore.add(Component.empty());
-        lore.add(messages.get("menu.head-score",
-                "amount", MoneyFormat.format(entry.score()),
-                "unit", provider.unitLabel()));
-        if (topSum > 0) {
-            int pct = (int) Math.round((entry.score() / (double) topSum) * 100.0);
-            lore.add(messages.get("menu.head-share",
-                    "size", String.valueOf(TopRanking.SIZE),
-                    "percent", String.valueOf(pct)));
-        }
-        meta.lore(lore);
-
-        item.setItemMeta(meta);
-        return item;
-    }
-
-    private ItemStack selfHead(Player player, CurrencyInfo currency) {
-        ItemStack item = new ItemStack(Material.PLAYER_HEAD);
-        SkullMeta meta = (SkullMeta) item.getItemMeta();
-        meta.setOwningPlayer(player);
-        meta.displayName(messages.get("menu.self-title"));
-
-        double balance = economy.getBalance(player.getUniqueId(), currency.id());
-        int rank = ranking.getRankOf(currency.id(), player.getUniqueId());
-        String rankText = rank > 0 ? "#" + rank : messages.raw("menu.no-rank");
-        meta.lore(List.of(
-                Component.empty(),
-                messages.get("menu.self-balance", "amount", MoneyFormat.format(balance), "currency", currency.display()),
-                messages.get("menu.self-rank", "rank", rankText)
-        ));
-
-        item.setItemMeta(meta);
-        return item;
-    }
-
-    private ItemStack externalSelfHead(Player player, ExternalTopProvider provider) {
-        ItemStack item = new ItemStack(Material.PLAYER_HEAD);
-        SkullMeta meta = (SkullMeta) item.getItemMeta();
-        meta.setOwningPlayer(player);
-        meta.displayName(messages.get("menu.self-title"));
-
-        long score = provider.getScore(player.getUniqueId());
-        int rank = provider.getRank(player.getUniqueId());
-        String rankText = rank > 0 ? "#" + rank : messages.raw("menu.no-rank");
-        meta.lore(List.of(
-                Component.empty(),
-                messages.get("menu.self-score", "amount", MoneyFormat.format(score), "unit", provider.unitLabel()),
-                messages.get("menu.self-rank", "rank", rankText)
-        ));
-
-        item.setItemMeta(meta);
-        return item;
-    }
-
-    private ItemStack item(Material material, Component name, List<Component> lore) {
+    private ItemStack simpleItem(Material material, Component name, List<Component> lore, boolean glow) {
         ItemStack item = new ItemStack(material);
         ItemMeta meta = item.getItemMeta();
         meta.displayName(name);
         if (!lore.isEmpty()) {
             meta.lore(lore);
         }
+        if (glow) {
+            meta.addEnchant(Enchantment.UNBREAKING, 1, true);
+            meta.addItemFlags(ItemFlag.HIDE_ENCHANTS);
+        }
         meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES);
         item.setItemMeta(meta);
         return item;
     }
 
-    private void fillStyled(Inventory inventory, int rows) {
-        ItemStack border = item(Material.BLACK_STAINED_GLASS_PANE, Component.empty(), List.of());
-        ItemStack inner = item(Material.GRAY_STAINED_GLASS_PANE, Component.empty(), List.of());
-        int size = rows * 9;
-        for (int slot = 0; slot < size; slot++) {
-            int r = slot / 9, c = slot % 9;
-            inventory.setItem(slot, (r == 0 || r == rows - 1 || c == 0 || c == 8) ? border : inner);
-        }
-    }
-
-    private String positionTag(int position) {
-        return switch (position) {
-            case 1 -> "<gradient:#FF4E00:#FFD700><bold>★ #1</bold></gradient>";
-            case 2 -> "<gradient:#D7D2CC:#FFFFFF><bold>◆ #2</bold></gradient>";
-            case 3 -> "<gradient:#D1913C:#FFAA00><bold>◆ #3</bold></gradient>";
-            default -> "&e#" + position;
+    private String positionTitle(int pos, String playerName) {
+        return switch (pos) {
+            case 1 -> "<gradient:#FFD700:#FF8C00><bold>1º Lugar</bold></gradient> &8• &f" + playerName;
+            case 2 -> "<gradient:#E0E0E0:#A8A8A8><bold>2º Lugar</bold></gradient> &8• &f" + playerName;
+            case 3 -> "<gradient:#CD7F32:#FFAA00><bold>3º Lugar</bold></gradient> &8• &f" + playerName;
+            default -> "&e" + pos + "º Lugar &8• &f" + playerName;
         };
     }
 }

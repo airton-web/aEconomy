@@ -27,6 +27,9 @@ public class TopsCommand implements CommandExecutor {
     @Override
     public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
         if (sender instanceof Player player) {
+            if (args.length > 0 && menu.openById(player, args[0])) {
+                return true;
+            }
             menu.openMain(player);
             return true;
         }
